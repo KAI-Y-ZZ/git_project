@@ -84,39 +84,50 @@ python app\main.py
 ### 版本變化歷程
 | 版本 | 主要變更內容 |
 | :--- | :--- |
-| `v1.0.0` | 建立基礎架構：設定檔、JSON 儲存、yt-dlp 下載佇列與 CustomTkinter 主視窗 |
-| `v1.5.0` | 加入本機 FFmpeg 轉檔（MP3/GIF/壓縮 MP4）、Playwright 帳號登入中心與 Threads 擷取、剪貼簿偵測與錯誤中文化 |
-| `v2.0.0` | 新增 OpenCV **影像處理與電腦視覺分析模組**（`app/vision.py`、`app/ui/vision_page.py`），整合 7 種濾鏡、Haar 人臉偵測、Laplacian 清晰度、K-Means 主色調、RGB 直方圖、並排對比與九宮格總覽；修正歷史紀錄格式標籤誤判並補齊 `.gitignore` 與完整文件 |
+| `v1.0.0` | 建立基礎架構：設定檔、JSON 儲存、yt-dlp 下載佇列與 CustomTkinter 主視窗，並完成初版 PyInstaller 打包腳本 |
+| `v1.1.0` | 導入 FFmpeg 9.1；新增字幕（SRT）、內嵌封面、多工佇列（1–3 並行）、失敗重試、自訂檔名模板、歷史搜尋篩選與 `yt-dlp` 版本檢查 |
+| `v1.2.0` | 強化日常操作體驗：首次啟動選擇資料夾並自動建立 `mp4/`、`mp3/` 子資料夾、MP4/MP3 單選或複選、剪貼簿自動偵測、15+ 種英文錯誤中文化、完成通知、大字模式、桌面捷徑、重複下載提醒、播放清單子資料夾與片段下載 |
+| `v1.3.0` | 補強穩定性：關閉視窗詢問「縮小繼續下載 / 完全關閉」、單一實例防重複開啟（Windows Mutex）、進度更新節流（0.15s）、下載防休眠與磁碟空間不足提醒 |
+| `v1.4.0` | 實測各大需登入平台並突破 Chrome/Edge Cookie 加密限制；新增 Playwright 獨立設定檔「帳號登入中心」、Threads 擷取與 GIF 動圖輸出（`gif/`），修正 Instagram 錯誤翻譯誤判 |
+| `v1.5.0` | 新增本機 FFmpeg 轉檔分頁、GIF 畫質預設、僅抓封面／僅抓字幕、佇列「全部取消」與重開續存 `pending_queue.json`、下載限速與一鍵「轉 GIF」按鈕，並修復實戰除錯抓到的 4 項關鍵缺陷 |
+| `v2.0.0` | 整合 OpenCV **影像處理與電腦視覺分析模組**（`app/vision.py`、`app/ui/vision_page.py`）與 **簡單影片裁切**（快速 `-c copy` / 精準 `libx264` + 起始／結束滑桿）；完成自我 Code Review 修正與 GitHub `git_project` 版控同步 |
 
 ---
 
-## (c) 自我 Code Review 與版本優化過程
+## (c) 開發除錯歷程與自我 Code Review
 
-由於本組為單人組，我在整合 v2.0.0 與準備 Git 提交前，依照以下四項 Code Review 重點逐一檢視與重構程式碼：
+本專題從 `v1.0.0` 迭代至 `v2.0.0` 期間，每次實測遇到問題時都先透過 **錯誤日誌、`ffprobe` 與 Playwright 追蹤** 定位根本原因，再進行針對性修正與驗證。
+
+### 實戰除錯紀錄（問題現象 → 原因定位 → 修正方式 → 驗證結果）
+
+| # | 問題現象 | 原因定位 | 修正方式 | 驗證結果 |
+| :--- | :--- | :--- | :--- | :--- |
+| 1 | `yt-dlp` 無法直接讀取 Chrome / Edge 登入狀態 | 實測遭遇 Chrome 執行中鎖定資料庫（`Could not copy Chrome cookie database`）與 Edge Windows App-Bound Cookie 加密（`Failed to decrypt with DPAPI`） | 在 [app/threads_extractor.py](app/threads_extractor.py) 改用 Playwright 啟動獨立瀏覽器設定檔作為「帳號登入中心」，關閉視窗自動匯出 Netscape 格式 `auto_cookies.txt` 給 `yt-dlp` 使用 | 可順利維持登入狀態並支援 Threads / IG / YouTube / B站 / X / FB，且不影響日常瀏覽器 |
+| 2 | 下載到的 Threads MP4 檔案無法播放 | 以 `ffprobe` 檢查檔頭發現檔案從 `moof` 區塊開始，缺少 `ftyp`/`moov`（`error reading header`）；原因為 Meta CDN 採用 DASH 分段載入（網址帶 `bytestart`/`byteend`），攔截到不完整的單一片段 | 新增 `_strip_byte_range()` 移除 Meta CDN 網址上的 `bytestart` 與 `byteend` 查詢參數，直接請求完整 MP4 檔案 | `ffprobe` 驗證取得完整 `ftypmp41` / H.264 MP4，可正常播放與轉成 GIF |
+| 3 | 同時勾選 MP4 與 MP3 下載 Threads 時崩潰（`exitCode=21`） | 檢查 `history.json` 錯誤紀錄後發現，兩個背景下載執行緒同時啟動並鎖定同一個 `threads_profile` 瀏覽器設定檔目錄，導致後者遭強制關閉 | 在 `threads_extractor.py` 加入全域執行緒鎖 `_PROFILE_LOCK`，讓存取登入設定檔的任務依序排隊執行 | 同時勾選多格式下載時不再發生瀏覽器衝突 |
+| 4 | Threads 無聲短片勾選 MP3 時轉檔失敗 | FFmpeg 遇到無音軌的短片／動圖回報錯誤退出，原本僅顯示艱澀的錯誤碼 | 在 [app/downloader.py](app/downloader.py) 新增 `_has_audio_stream()`，轉 MP3 前先以 `ffprobe` 檢測音軌，無音軌時主動刪除暫存檔並提示清楚中文訊息 | 無聲影片可正確提示使用者改選 MP4 或 GIF |
+| 5 | Threads 貼文含多個影片時存錯，抓到留言區影片 | 診斷 DOM 與網路攔截紀錄後發現，原本依「檔案大小最大」挑選影片，剛好留言區影片體積大於主貼文 | 改為保留網路載入順序（主貼文優先），並回傳 `ThreadsMediaItem` 清單，讓預覽區列出多個來源供使用者自行勾選 | 可正確優先對應主貼文，也支援多來源手動選擇 |
+| 6 | 點擊「開啟資料夾」時檔案總管誤跳回「文件（Documents）」 | 原本使用 `subprocess.Popen(["explorer", f"/select,{target}"])`，當檔名含空白或全形括號／中日文時，整段 `/select,路徑` 被包在同一組引號內，導致 `explorer.exe` 解析失敗 | 在 [app/ui/app_window.py](app/ui/app_window.py) 改為 `subprocess.Popen(f'explorer /select,"{resolved}"')`，讓引號僅包裹檔案路徑並搭配 `normpath` / `resolve()` | 含中、日文與空白之檔名皆可準確定位並選取檔案 |
+| 7 | Instagram 未登入回傳 `Empty media response` 時提示錯誤 | 錯誤翻譯比對順序使該訊息落入「讀取瀏覽器 Cookie 失敗」，造成使用者誤解 | 在 [app/helpers.py](app/helpers.py) 新增專屬映射，明確提醒需登入並建議透過登入中心或 `cookies.txt` 處理 | 實測能正確輸出中文說明與解法 |
+
+### v2.0.0 自我 Code Review 四大檢視重點
 
 1. **功能正確性（Bug 修正）**
-   - **問題 1：`HistoryRowCard` 格式標籤誤判**  
-     原本 [app/ui/widgets.py](app/ui/widgets.py) 僅判斷 `mp3` 與 `mp4`，導致 `gif`、`thumb`（僅封面縮圖）、`sub`（僅字幕）在歷史紀錄頁全部被錯誤顯示為 `MP4`。  
-     **優化方式**：抽離獨立函式 `format_history_badge(fmt, quality)` 統一對應 5 種格式，並加上斷言測試驗證。
-   - **問題 2：Windows 中文路徑導致 OpenCV 讀寫失敗**  
-     OpenCV 原生的 `cv2.imread()` / `cv2.imwrite()` 在含有中文字元（如 `E:\期末報告\...`）的路徑下會靜默失敗。  
-     **優化方式**：在 [app/vision.py](app/vision.py) 實作 `load_image_unicode()` 與 `save_image_unicode()`，改用 `np.fromfile` + `cv2.imdecode` 與 `cv2.imencode` + `.tofile()`，確保中文與日文檔名皆可正常讀寫。
-   - **問題 3：人臉偵測與破壞性濾鏡的執行順序**  
-     若先套用 Canny 邊緣偵測或二值化再跑 Haar 人臉偵測，偵測率會大幅下降。  
-     **優化方式**：調整 `apply_filter_pipeline()` 管線順序，先完成亮度／對比／飽和度調整後執行人臉偵測取得座標，再套用主濾鏡，最後將人臉方框疊加於輸出圖上。
+   - **歷史紀錄格式標籤誤判**：[app/ui/widgets.py](app/ui/widgets.py) 原本僅判斷 `mp3` 與 `mp4`，導致 `gif`、`thumb`、`sub` 全被錯誤標示為 `MP4`。修正方式為抽離 `format_history_badge(fmt, quality)` 統一對應 5 種格式，並通過斷言測試。
+   - **OpenCV 中文路徑讀寫失敗**：原生 `cv2.imread()` / `cv2.imwrite()` 在含有中文字元的 Windows 路徑會失敗。在 [app/vision.py](app/vision.py) 實作 `load_image_unicode()` 與 `save_image_unicode()`（`np.fromfile` + `cv2.imdecode` / `cv2.imencode`），確保中文與日文檔名皆可正常讀寫。
+   - **人臉偵測與破壞性濾鏡順序**：若先執行 Canny 邊緣偵測或二值化再跑 Haar 人臉偵測會破壞特徵。調整 `apply_filter_pipeline()` 先在色彩調整後偵測人臉取得方框座標，再套用主濾鏡並疊加標註框。
 
 2. **架構設計合理性**
-   - 將電腦視覺演算法（`app/vision.py`）與介面元件（`app/ui/vision_page.py`）**完全解耦**，讓影像處理函式不依賴 Tkinter/CustomTkinter，便於自動化測試與未來重複利用。
-   - 在 `QueueTaskCard` 與 `HistoryRowCard` 新增可選回呼 `on_analyze_vision`，讓剛下載完的影片能直接一鍵送進影像分析頁，形成完整工作流。
-   - 清理冗餘與未使用程式碼（例如移除 `render_rgb_histogram` 中未使用變數），並更新 `scripts/build.ps1` 加入 `cv2`、`app.vision`、`app.ui.vision_page` 的打包參數。
+   - 將純影像運算（`app/vision.py`）與 GUI 元件（`app/ui/vision_page.py`）**完全解耦**，不依賴 Tkinter/CustomTkinter，便於獨立測試與維護。
+   - 於 `QueueTaskCard` 與 `HistoryRowCard` 加入 `on_analyze_vision` 回呼，串聯「下載 → 轉檔／裁切 → 影像分析」完整流程；並同步更新 `scripts/build.ps1` 的 `cv2` 打包設定。
 
 3. **執行緒安全與效能優化**
-   - 拖動濾鏡滑桿與影片時間軸時加入 debounce（`70ms` / `120ms`）避免介面卡頓。
-   - 耗時操作（K-Means 主色調、Haar 人臉分析、九宮格影格總覽、FFmpeg 轉檔、影音下載）全數移至背景執行緒，並透過 `self.after(0, ...)` 回到主執行緒安全更新 UI。
+   - 濾鏡滑桿與影片時間軸加入 debounce（`70ms` / `120ms`），並對下載進度更新進行節流（`0.15s`）減少 UI 重繪。
+   - K-Means 主色調、Haar 人臉偵測、九宮格總覽、FFmpeg 轉檔／裁切與影音下載皆於背景執行緒執行，統一透過 `self.after(0, ...)` 更新畫面。
 
 4. **錯誤處理與安全性完善**
-   - 所有檔案開啟、影片解碼、編碼儲存皆有明確的中文例外訊息與 `messagebox` 提示；`probe_video` 與 `extract_video_frame` 使用 `try ... finally: cap.release()` 確保資源正確釋放。
-   - 透過 `.gitignore` 嚴格排除 `cookies.txt`、`auto_cookies.txt`、`threads_profile/` 等憑證與本機紀錄檔，避免誤推送至 Public Repository。
+   - 影片裁切加入完整防呆（不可為負、結束時間須大於開始時間、裁切模式至少填寫起或迄時間），所有 `cv2.VideoCapture` 皆以 `try ... finally: cap.release()` 釋放資源。
+   - 透過 `.gitignore` 嚴格排除 `cookies.txt`、`auto_cookies.txt`、`threads_profile/`、`vendor/` 與測試媒體，避免憑證外洩或超過 GitHub 單檔 100 MB 限制。
 
 ---
 
@@ -126,7 +137,7 @@ python app\main.py
 
 | 班級 | 學號 | 姓名 | 負責工作 |
 | :--- | :--- | :--- | :--- |
-| 資傳2 | 414040476 | 陳凱宥 | 系統架構設計、影音下載與轉檔模組開發、OpenCV 影像處理與電腦視覺模組實作、GUI 整合、自我 Code Review 與缺陷修正、Git / GitHub 版本控管、`README.md` 與期末簡報製作 |
+| 資傳2 | 414040476 | 陳凱宥 | 系統架構設計、影音下載與轉檔模組開發、實戰除錯、影片片段裁切、OpenCV 影像處理與電腦視覺模組實作、GUI 整合、自我 Code Review、Git / GitHub 版本控管、`README.md` 與期末簡報／講稿製作 |
 
 ---
 
@@ -136,24 +147,24 @@ python app\main.py
 git_local/
 ├── app/
 │   ├── config.py             # 常數、版本號、路徑與 FFmpeg 偵測
-│   ├── storage.py            # JSON 設定檔、歷史紀錄與佇列持久化
-│   ├── helpers.py            # 錯誤中文化、時間戳解析、系統通知與捷徑
+│   ├── storage.py            # JSON 設定檔、歷史紀錄與待續佇列持久化
+│   ├── helpers.py            # 錯誤中文化、時間戳解析、系統通知與防休眠
 │   ├── media_info.py         # 網址解析、預覽資訊與縮圖載入
-│   ├── threads_extractor.py  # Playwright 登入中心與 Threads 擷取
-│   ├── converter.py          # FFmpeg 本機轉檔引擎（MP3 / GIF / MP4 壓縮）
+│   ├── threads_extractor.py  # Playwright 登入中心、執行緒鎖與 Threads 完整擷取
+│   ├── converter.py          # FFmpeg 本機轉檔與影片片段裁切引擎
 │   ├── downloader.py         # yt-dlp 多執行緒下載引擎與佇列管理
 │   ├── vision.py             # OpenCV 影像處理、人臉偵測、清晰度、主色調與直方圖引擎
 │   ├── ui/
 │   │   ├── widgets.py        # 佇列與歷史紀錄卡片元件（含格式標籤修正）
 │   │   ├── vision_page.py    # 影像處理與電腦視覺分析 GUI 分頁
-│   │   └── app_window.py     # 主視窗與左側導覽列整合
+│   │   └── app_window.py     # 主視窗、轉檔裁切頁與導覽整合
 │   └── main.py               # 程式入口（單一實例防呆）
 ├── assets/                   # 應用程式圖示與來源圖片
 ├── scripts/                  # 圖示產生、PyInstaller 打包與 Inno Setup 腳本
 ├── MediaDownloader.spec      # PyInstaller 設定檔
 ├── requirements.txt          # Python 相依套件清單
-├── .gitignore                # Git 忽略清單（排除打包檔、影片與憑證）
-└── README.md                 # 專題說明與版本控管文件
+├── .gitignore                # Git 忽略清單（排除打包檔、FFmpeg、影片與憑證）
+└── README.md                 # 專題說明、除錯歷程與版本控管文件
 ```
 
 ## 提醒
