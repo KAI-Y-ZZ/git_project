@@ -872,12 +872,14 @@ class MediaDownloaderApp(ctk.CTk):
         page = ctk.CTkFrame(self._pages_container, fg_color="transparent")
         page.grid_columnconfigure(0, weight=1)
 
+        self._conv_video_duration: float = 0.0
+
         header = ctk.CTkFrame(page, fg_color="transparent")
         header.grid(row=0, column=0, sticky="ew", pady=(0, 12))
-        ctk.CTkLabel(header, text="本機影音轉檔", font=make_font(22, "bold")).pack(anchor="w")
+        ctk.CTkLabel(header, text="本機影音轉檔與簡單裁切", font=make_font(22, "bold")).pack(anchor="w")
         ctk.CTkLabel(
             header,
-            text="直接選電腦裡現有的影片（MP4 / MOV / MKV / WEBM），用內建 FFmpeg 轉成 MP3、GIF 動圖或壓縮影片",
+            text="選擇電腦裡的影片或音訊（MP4 / MOV / MKV / WEBM），可快速裁切片段、轉 GIF 動圖、轉 MP3 或壓縮 MP4",
             font=make_font(12),
             text_color=("#64748B", "#94A3B8"),
         ).pack(anchor="w", pady=(2, 0))
@@ -887,35 +889,117 @@ class MediaDownloaderApp(ctk.CTk):
         card.grid_columnconfigure(1, weight=1)
 
         ctk.CTkLabel(card, text="來源檔案", font=make_font(13, "bold")).grid(
-            row=0, column=0, padx=16, pady=14, sticky="w"
+            row=0, column=0, padx=16, pady=(14, 8), sticky="w"
         )
         src_row = ctk.CTkFrame(card, fg_color="transparent")
-        src_row.grid(row=0, column=1, sticky="ew", padx=16, pady=14)
+        src_row.grid(row=0, column=1, sticky="ew", padx=16, pady=(14, 8))
         src_row.grid_columnconfigure(0, weight=1)
         self.conv_src_var = ctk.StringVar(value="")
         ctk.CTkEntry(
-            src_row, textvariable=self.conv_src_var, placeholder_text="選擇要轉檔的影片或音訊檔案...", font=make_font(12), height=34
+            src_row, textvariable=self.conv_src_var, placeholder_text="選擇要轉檔或裁切的影片／音訊檔案...", font=make_font(12), height=34
         ).grid(row=0, column=0, sticky="ew", padx=(0, 8))
         ctk.CTkButton(src_row, text="選擇檔案...", width=92, height=34, font=make_font(12), command=self._choose_conv_source).grid(
             row=0, column=1
         )
 
-        ctk.CTkLabel(card, text="轉檔目標", font=make_font(13, "bold")).grid(
-            row=1, column=0, padx=16, pady=10, sticky="w"
+        self.conv_meta_label = ctk.CTkLabel(
+            card, text="", font=make_font(11), text_color=("#64748B", "#94A3B8"), anchor="w"
         )
-        self.conv_mode_var = ctk.StringVar(value="轉成 GIF 動圖")
+        self.conv_meta_label.grid(row=1, column=1, sticky="w", padx=16, pady=(0, 4))
+
+        ctk.CTkLabel(card, text="處理模式", font=make_font(13, "bold")).grid(
+            row=2, column=0, padx=16, pady=8, sticky="w"
+        )
+        self.conv_mode_var = ctk.StringVar(value="裁切影片片段")
         ctk.CTkSegmentedButton(
             card,
-            values=["轉成 GIF 動圖", "轉成 MP3 音樂", "壓縮 MP4 檔案"],
+            values=["裁切影片片段", "轉成 GIF 動圖", "轉成 MP3 音樂", "壓縮 MP4 檔案"],
             variable=self.conv_mode_var,
             font=make_font(12, "bold"),
-        ).grid(row=1, column=1, padx=16, pady=10, sticky="w")
+            command=lambda _v: self._update_conv_mode_ui(),
+        ).grid(row=2, column=1, padx=16, pady=8, sticky="w")
+
+        # Time-range trimming controls (works for ALL modes)
+        ctk.CTkLabel(card, text="片段時間", font=make_font(13, "bold")).grid(
+            row=3, column=0, padx=16, pady=8, sticky="nw"
+        )
+        clip_box = ctk.CTkFrame(card, fg_color=("#F8FAFC", "#0F172A"), corner_radius=8)
+        clip_box.grid(row=3, column=1, sticky="ew", padx=16, pady=8)
+        clip_box.grid_columnconfigure(1, weight=1)
+
+        ts_row = ctk.CTkFrame(clip_box, fg_color="transparent")
+        ts_row.grid(row=0, column=0, columnspan=2, sticky="ew", padx=12, pady=(10, 6))
+
+        ctk.CTkLabel(ts_row, text="開始", font=make_font(12, "bold")).pack(side="left", padx=(0, 6))
+        self.conv_start_var = ctk.StringVar(value="")
+        ctk.CTkEntry(
+            ts_row, textvariable=self.conv_start_var, placeholder_text="00:00", width=90, height=30, font=make_font(12)
+        ).pack(side="left", padx=(0, 14))
+
+        ctk.CTkLabel(ts_row, text="結束", font=make_font(12, "bold")).pack(side="left", padx=(0, 6))
+        self.conv_end_var = ctk.StringVar(value="")
+        ctk.CTkEntry(
+            ts_row, textvariable=self.conv_end_var, placeholder_text="留空至結尾", width=106, height=30, font=make_font(12)
+        ).pack(side="left", padx=(0, 12))
+
+        ctk.CTkButton(
+            ts_row,
+            text="清除時間",
+            width=74,
+            height=28,
+            font=make_font(11),
+            fg_color=("#E2E8F0", "#334155"),
+            hover_color=("#CBD5E1", "#475569"),
+            text_color=("#0F172A", "#E2E8F0"),
+            command=self._clear_conv_clip,
+        ).pack(side="left", padx=(0, 14))
+
+        self.conv_accurate_var = ctk.BooleanVar(value=False)
+        self.conv_accurate_chk = ctk.CTkCheckBox(
+            ts_row,
+            text="精準裁切（重新編碼）",
+            variable=self.conv_accurate_var,
+            font=make_font(11),
+        )
+        self.conv_accurate_chk.pack(side="left")
+
+        # Interactive start/end sliders (enabled when a video with duration is loaded)
+        self.conv_slider_frame = ctk.CTkFrame(clip_box, fg_color="transparent")
+        self.conv_slider_frame.grid(row=1, column=0, columnspan=2, sticky="ew", padx=12, pady=(2, 10))
+        self.conv_slider_frame.grid_columnconfigure(1, weight=1)
+
+        ctk.CTkLabel(self.conv_slider_frame, text="起始滑桿", font=make_font(11), text_color=("#64748B", "#94A3B8")).grid(
+            row=0, column=0, padx=(0, 8), pady=2, sticky="w"
+        )
+        self.conv_start_slider = ctk.CTkSlider(
+            self.conv_slider_frame, from_=0, to=100, command=self._on_conv_start_slider
+        )
+        self.conv_start_slider.set(0)
+        self.conv_start_slider.grid(row=0, column=1, sticky="ew", pady=2)
+
+        ctk.CTkLabel(self.conv_slider_frame, text="結束滑桿", font=make_font(11), text_color=("#64748B", "#94A3B8")).grid(
+            row=1, column=0, padx=(0, 8), pady=2, sticky="w"
+        )
+        self.conv_end_slider = ctk.CTkSlider(
+            self.conv_slider_frame, from_=0, to=100, command=self._on_conv_end_slider
+        )
+        self.conv_end_slider.set(100)
+        self.conv_end_slider.grid(row=1, column=1, sticky="ew", pady=2)
+        self.conv_slider_frame.grid_remove()
+
+        ctk.CTkLabel(
+            clip_box,
+            text="提示：支援「秒數」或「MM:SS / HH:MM:SS」。不勾選精準裁切時會直接複製串流（速度最快，切點對齊關鍵影格）。",
+            font=make_font(10),
+            text_color=("#64748B", "#94A3B8"),
+            anchor="w",
+        ).grid(row=2, column=0, columnspan=2, sticky="w", padx=12, pady=(0, 8))
 
         ctk.CTkLabel(card, text="輸出資料夾", font=make_font(13, "bold")).grid(
-            row=2, column=0, padx=16, pady=10, sticky="w"
+            row=4, column=0, padx=16, pady=10, sticky="w"
         )
         out_row = ctk.CTkFrame(card, fg_color="transparent")
-        out_row.grid(row=2, column=1, sticky="ew", padx=16, pady=10)
+        out_row.grid(row=4, column=1, sticky="ew", padx=16, pady=10)
         out_row.grid_columnconfigure(0, weight=1)
         self.conv_out_var = ctk.StringVar(value=self.settings.download_dir)
         ctk.CTkEntry(out_row, textvariable=self.conv_out_var, font=make_font(12), height=34).grid(
@@ -926,23 +1010,76 @@ class MediaDownloaderApp(ctk.CTk):
         )
 
         action_row = ctk.CTkFrame(card, fg_color="transparent")
-        action_row.grid(row=3, column=0, columnspan=2, sticky="ew", padx=16, pady=(10, 16))
+        action_row.grid(row=5, column=0, columnspan=2, sticky="ew", padx=16, pady=(10, 16))
         self.conv_start_btn = ctk.CTkButton(
-            action_row, text="開始轉檔", width=130, height=38, font=make_font(13, "bold"), command=self._start_local_convert
+            action_row, text="開始裁切", width=130, height=38, font=make_font(13, "bold"), command=self._start_local_convert
         )
         self.conv_start_btn.pack(side="left", padx=(0, 14))
         self.conv_status_label = ctk.CTkLabel(action_row, text="", font=make_font(12), text_color=("#64748B", "#94A3B8"))
         self.conv_status_label.pack(side="left")
 
+        self._update_conv_mode_ui()
         return page
+
+    def _update_conv_mode_ui(self) -> None:
+        is_trim = self.conv_mode_var.get() == "裁切影片片段"
+        self.conv_start_btn.configure(text="開始裁切" if is_trim else "開始轉檔")
+        if is_trim:
+            self.conv_accurate_chk.pack(side="left")
+        else:
+            self.conv_accurate_chk.pack_forget()
+
+    def _clear_conv_clip(self) -> None:
+        self.conv_start_var.set("")
+        self.conv_end_var.set("")
+        if self._conv_video_duration > 0:
+            self.conv_start_slider.set(0)
+            self.conv_end_slider.set(self._conv_video_duration)
+
+    def _on_conv_start_slider(self, value: float) -> None:
+        self.conv_start_var.set(format_duration(float(value)))
+
+    def _on_conv_end_slider(self, value: float) -> None:
+        self.conv_end_var.set(format_duration(float(value)))
 
     def _choose_conv_source(self) -> None:
         path = filedialog.askopenfilename(
-            title="選擇要轉檔的影音檔案",
+            title="選擇要轉檔或裁切的影音檔案",
             filetypes=[("影音檔案", "*.mp4 *.mov *.mkv *.webm *.avi *.m4a *.wav *.mp3"), ("所有檔案", "*.*")],
         )
-        if path:
-            self.conv_src_var.set(path)
+        if not path:
+            return
+        self.conv_src_var.set(path)
+        self._conv_video_duration = 0.0
+        self.conv_meta_label.configure(text="")
+        self.conv_slider_frame.grid_remove()
+
+        # Probe video metadata asynchronously to populate duration sliders
+        def worker() -> None:
+            try:
+                from app.vision import probe_video
+
+                info = probe_video(path)
+                if info.duration_sec > 0:
+                    self.after(0, lambda i=info: self._apply_conv_video_info(i))
+            except Exception:
+                pass
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _apply_conv_video_info(self, info) -> None:
+        self._conv_video_duration = float(info.duration_sec)
+        self.conv_meta_label.configure(
+            text=f"片長：{format_duration(info.duration_sec)}  ·  解析度：{info.width}×{info.height}  ·  {info.fps:.1f} fps"
+        )
+        dur = max(0.5, float(info.duration_sec))
+        self.conv_start_slider.configure(from_=0.0, to=dur)
+        self.conv_end_slider.configure(from_=0.0, to=dur)
+        self.conv_start_slider.set(0.0)
+        self.conv_end_slider.set(dur)
+        self.conv_start_var.set("00:00")
+        self.conv_end_var.set(format_duration(dur))
+        self.conv_slider_frame.grid()
 
     def _choose_conv_out(self) -> None:
         chosen = filedialog.askdirectory(initialdir=self.conv_out_var.get() or self.settings.download_dir)
@@ -955,13 +1092,34 @@ class MediaDownloaderApp(ctk.CTk):
             messagebox.showwarning("缺少來源檔案", "請先選擇一個有效的影片或音訊檔案。")
             return
         mode_map = {
+            "裁切影片片段": "trim",
             "轉成 GIF 動圖": "gif",
             "轉成 MP3 音樂": "mp3",
             "壓縮 MP4 檔案": "mp4_compress",
         }
-        target_fmt = mode_map.get(self.conv_mode_var.get(), "gif")
+        target_fmt = mode_map.get(self.conv_mode_var.get(), "trim")
+
+        raw_start = self.conv_start_var.get().strip()
+        raw_end = self.conv_end_var.get().strip()
+        clip_start = parse_timestamp_to_seconds(raw_start) if raw_start else None
+        clip_end = parse_timestamp_to_seconds(raw_end) if raw_end else None
+
+        if raw_start and clip_start is None:
+            messagebox.showwarning("時間格式錯誤", "開始時間格式不正確，請輸入秒數或 MM:SS / HH:MM:SS（例如 00:15）。")
+            return
+        if raw_end and clip_end is None:
+            messagebox.showwarning("時間格式錯誤", "結束時間格式不正確，請輸入秒數或 MM:SS / HH:MM:SS（例如 01:05）。")
+            return
+        if clip_start is not None and clip_end is not None and clip_end <= clip_start:
+            messagebox.showwarning("時間範圍錯誤", "結束時間必須大於開始時間。")
+            return
+        if target_fmt == "trim" and clip_start is None and clip_end is None:
+            messagebox.showwarning("請填寫裁切時間", "裁切影片片段時，請至少填寫「開始時間」或「結束時間」。")
+            return
+
         out_dir = self.conv_out_var.get().strip() or self.settings.download_dir
-        self.conv_start_btn.configure(state="disabled", text="轉檔中...")
+        accurate_cut = bool(self.conv_accurate_var.get())
+        self.conv_start_btn.configure(state="disabled", text="處理中...")
         self.conv_status_label.configure(text="FFmpeg 處理中，請稍候...", text_color=("#3B82F6", "#60A5FA"))
 
         def worker() -> None:
@@ -974,6 +1132,9 @@ class MediaDownloaderApp(ctk.CTk):
                     out_dir,
                     audio_bitrate=self.settings.default_audio_bitrate,
                     gif_preset=self.settings.default_gif_quality,
+                    clip_start=clip_start,
+                    clip_end=clip_end,
+                    accurate_cut=accurate_cut,
                 )
                 self.after(0, lambda p=out_file: self._on_local_convert_done(p, None))
             except Exception as exc:
@@ -982,13 +1143,14 @@ class MediaDownloaderApp(ctk.CTk):
         threading.Thread(target=worker, daemon=True).start()
 
     def _on_local_convert_done(self, out_file: str, error: str | None) -> None:
-        self.conv_start_btn.configure(state="normal", text="開始轉檔")
+        self._update_conv_mode_ui()
+        self.conv_start_btn.configure(state="normal")
         if error:
-            self.conv_status_label.configure(text="轉檔失敗", text_color=("#EF4444", "#F87171"))
-            messagebox.showerror("轉檔失敗", error)
+            self.conv_status_label.configure(text="處理失敗", text_color=("#EF4444", "#F87171"))
+            messagebox.showerror("處理失敗", error)
             return
         self.conv_status_label.configure(text=f"完成：{Path(out_file).name}", text_color=("#10B981", "#34D399"))
-        if messagebox.askyesno("轉檔完成", f"已輸出到：\n{out_file}\n\n要立即打開所在資料夾嗎？"):
+        if messagebox.askyesno("處理完成", f"已輸出到：\n{out_file}\n\n要立即打開所在資料夾嗎？"):
             self._open_folder(out_file)
 
     # ----------------------------------------------------------- Accounts Page
