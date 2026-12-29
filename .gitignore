@@ -1,0 +1,48 @@
+# Python 編譯與快取
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+.mypy_cache/
+
+# 虛擬環境
+.venv/
+venv/
+env/
+
+# PyInstaller / 打包輸出（體積過大，不納入版本控管）
+build/
+dist/
+*.manifest
+
+# 外部大型二進位工具（請參考 README 自行放入 vendor/ffmpeg/bin/）
+vendor/
+ffmpeg/
+
+# 下載的影音測試檔與個人輸出
+video/
+downloads/
+output/
+*.mp4
+*.mp3
+*.mkv
+*.webm
+*.mov
+*.avi
+*.gif
+
+# 敏感資料與本機登入設定（切勿上傳！）
+cookies.txt
+auto_cookies.txt
+settings.json
+history.json
+pending_queue.json
+threads_profile/
+
+# IDE 與系統暫存
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
